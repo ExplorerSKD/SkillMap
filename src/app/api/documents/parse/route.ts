@@ -1,90 +1,45 @@
 import { NextRequest, NextResponse } from 'next/server';
-import JSZip from 'jszip';
 import { extractText } from 'unpdf';
 import { ai, GEMINI_MODEL } from '@/ai/genkit';
 import { analyzeDocument } from '@/ai/flows/document-flows';
+import { parsePptxData } from '@/lib/pptx-parser';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
-
-function decodeXmlEntities(str: string): string {
-  return str
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
-}
-
-function extractXmlTextRuns(xml: string): string {
-  const matches = xml.match(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g);
-  if (!matches) return '';
-  return matches
-    .map((tag) => decodeXmlEntities(tag.replace(/<[^>]+>/g, '')))
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-async function parsePptxBuffer(buffer: Buffer): Promise<{
-  text: string;
-  slideCount: number;
-}> {
-  const zip = await JSZip.loadAsync(buffer);
-  const slideEntries = Object.keys(zip.files)
-    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
-    .sort((a, b) => {
-      const na = Number(a.match(/slide(\d+)\.xml/i)?.[1] ?? 0);
-      const nb = Number(b.match(/slide(\d+)\.xml/i)?.[1] ?? 0);
-      return na - nb;
-    });
-
-  const sections: string[] = [];
-  for (const slidePath of slideEntries) {
-    const slideNum = slidePath.match(/slide(\d+)\.xml/i)?.[1] ?? '?';
-    const xml = await zip.files[slidePath].async('string');
-    const slideText = extractXmlTextRuns(xml);
-
-    const notesPath = `ppt/notesSlides/notesSlide${slideNum}.xml`;
-    let notesText = '';
-    if (zip.files[notesPath]) {
-      const notesXml = await zip.files[notesPath].async('string');
-      notesText = extractXmlTextRuns(notesXml);
-    }
-
-    if (slideText || notesText) {
-      const combined = notesText
-        ? `${slideText}\nSpeaker Notes: ${notesText}`
-        : slideText;
-      sections.push(`[Slide ${slideNum}]\n${combined}`);
-    }
-  }
-
-  return {
-    text: sections.join('\n\n'),
-    slideCount: slideEntries.length,
-  };
-}
 
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
     const rawText = formData.get('rawText');
     const titleOverride = formData.get('title');
+    const fileTypeOverride = formData.get('fileType');
+    const unitLabelOverride = formData.get('unitLabel');
+    const unitCountOverride = formData.get('unitCount');
     const file = formData.get('file');
 
     let fileName =
       typeof titleOverride === 'string' && titleOverride.trim()
         ? titleOverride.trim()
         : 'Study Notes.txt';
-    let fileType = 'notes';
-    let unitLabel = 'sections';
+    let fileType =
+      typeof fileTypeOverride === 'string' && fileTypeOverride.trim()
+        ? fileTypeOverride.trim()
+        : 'notes';
+    let unitLabel =
+      typeof unitLabelOverride === 'string' && unitLabelOverride.trim()
+        ? unitLabelOverride.trim()
+        : 'sections';
     let unitCount = 1;
     let extractedContent = '';
 
     if (typeof rawText === 'string' && rawText.trim().length > 0) {
       extractedContent = rawText.trim();
-      unitCount = Math.max(1, extractedContent.split(/\n\s*\n/).length);
+      const parsedCount =
+        typeof unitCountOverride === 'string' ? Number(unitCountOverride) : NaN;
+      unitCount =
+        Number.isFinite(parsedCount) && parsedCount > 0
+          ? parsedCount
+          : Math.max(1, extractedContent.split(/\n\s*\n/).length);
     } else if (file instanceof File) {
       fileName = file.name;
       const lower = file.name.toLowerCase();
@@ -150,7 +105,7 @@ export async function POST(request: NextRequest) {
       } else if (lower.endsWith('.pptx')) {
         fileType = 'PPTX';
         unitLabel = 'slides';
-        const pptx = await parsePptxBuffer(buffer);
+        const pptx = await parsePptxData(buffer);
         unitCount = pptx.slideCount || 1;
         extractedContent = pptx.text;
       } else if (lower.endsWith('.ppt')) {

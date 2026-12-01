@@ -31,6 +31,7 @@ import {
   saveStoredDocument,
   type StoredDocument,
 } from '@/lib/study-storage';
+import { parsePptxData } from '@/lib/pptx-parser';
 import { cn } from '@/lib/utils';
 
 type ChatEntry = DocumentChatMessage & {
@@ -75,9 +76,23 @@ export default function DocumentsPage() {
         body: formData,
         signal: controller.signal,
       });
-      const payload = await response.json();
+      const rawBody = await response.text();
+      let payload: { error?: string } & Partial<StoredDocument> = {};
+      try {
+        payload = rawBody ? JSON.parse(rawBody) : {};
+      } catch {
+        payload = {};
+      }
+
       if (!response.ok) {
-        throw new Error(payload.error || 'Could not analyze document.');
+        if (response.status === 413) {
+          throw new Error(
+            'This file exceeds the 4.5 MB serverless upload limit. Try a smaller PDF, export as .pptx, or paste the chapter text.'
+          );
+        }
+        throw new Error(
+          payload.error || rawBody.slice(0, 180) || 'Could not analyze document.'
+        );
       }
 
       const stored = payload as StoredDocument;
@@ -110,6 +125,50 @@ export default function DocumentsPage() {
 
   const handleFileSelect = async (file: File | undefined) => {
     if (!file) return;
+    const lower = file.name.toLowerCase();
+    const VERCEL_SAFE_BYTES = 3.8 * 1024 * 1024;
+
+    if (file.size > VERCEL_SAFE_BYTES && lower.endsWith('.pptx')) {
+      try {
+        setIsProcessing(true);
+        const buf = await file.arrayBuffer();
+        const pptx = await parsePptxData(buf);
+        if (!pptx.text || pptx.text.trim().length < 20) {
+          throw new Error('Could not find readable slide text inside this .pptx file.');
+        }
+        const fd = new FormData();
+        fd.append('rawText', pptx.text.slice(0, 60000));
+        fd.append('title', file.name);
+        fd.append('fileType', 'PPTX');
+        fd.append('unitLabel', 'slides');
+        fd.append('unitCount', String(pptx.slideCount || 1));
+        await handleUploadPayload(fd);
+      } catch (err) {
+        setIsProcessing(false);
+        toast({
+          variant: 'destructive',
+          title: 'Upload failed',
+          description:
+            err instanceof Error ? err.message : 'Unable to parse .pptx file.',
+        });
+      }
+      return;
+    }
+
+    if (
+      file.size > VERCEL_SAFE_BYTES &&
+      (lower.endsWith('.txt') || lower.endsWith('.md') || lower.endsWith('.csv'))
+    ) {
+      const text = await file.text();
+      const fd = new FormData();
+      fd.append('rawText', text.slice(0, 60000));
+      fd.append('title', file.name);
+      fd.append('fileType', lower.endsWith('.md') ? 'Markdown' : 'Text');
+      fd.append('unitLabel', 'sections');
+      await handleUploadPayload(fd);
+      return;
+    }
+
     const fd = new FormData();
     fd.append('file', file);
     await handleUploadPayload(fd);
