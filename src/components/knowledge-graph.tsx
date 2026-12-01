@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { LearningPath } from '@/ai/schemas/mind-map';
 import { provideBriefExplanation } from '@/ai/flows/provide-brief-explanations';
+import { useTheme } from '@/context/theme-context';
 import {
   buildKnowledgeGraph,
   type KnowledgeEdge,
@@ -38,16 +39,24 @@ type KnowledgeGraphProps = {
 type ViewMode = '3d' | '2d';
 type EdgeFilter = 'all' | 'prerequisite';
 
-const NODE_COLORS = {
+const NODE_COLORS_DARK = {
   topic: '#EEF0F6',
   module: '#4C8BF5',
   concept: '#E29D48',
   completed: '#3EB884',
 };
 
-function getNodeColor(node: KnowledgeNode): string {
-  if (node.completed && node.kind !== 'topic') return NODE_COLORS.completed;
-  return NODE_COLORS[node.kind];
+const NODE_COLORS_LIGHT = {
+  topic: '#0F172A',
+  module: '#2563EB',
+  concept: '#D97706',
+  completed: '#16A34A',
+};
+
+function getNodeColor(node: KnowledgeNode, isDark: boolean): string {
+  const palette = isDark ? NODE_COLORS_DARK : NODE_COLORS_LIGHT;
+  if (node.completed && node.kind !== 'topic') return palette.completed;
+  return palette[node.kind];
 }
 
 function KnowledgeGraph3DCanvas({
@@ -73,6 +82,8 @@ function KnowledgeGraph3DCanvas({
   onHoverNode: (id: string | null) => void;
   onWebGLUnavailable: () => void;
 }) {
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const containerRef = useRef<HTMLDivElement | null>(null);
   const labelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -150,7 +161,12 @@ function KnowledgeGraph3DCanvas({
     rimLight.position.set(-240, -140, -180);
     scene.add(rimLight);
 
-    const grid = new THREE.GridHelper(680, 18, 0x262d3d, 0x171b26);
+    const grid = new THREE.GridHelper(
+      680,
+      18,
+      isDark ? 0x262d3d : 0xcbd5e1,
+      isDark ? 0x171b26 : 0xe2e8f0
+    );
     grid.position.y = -170;
     scene.add(grid);
 
@@ -160,7 +176,7 @@ function KnowledgeGraph3DCanvas({
     const ringMesh = new THREE.Mesh(
       new THREE.RingGeometry(15, 18, 32),
       new THREE.MeshBasicMaterial({
-        color: 0xeef0f6,
+        color: isDark ? 0xeef0f6 : 0x0f172a,
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.85,
@@ -180,7 +196,7 @@ function KnowledgeGraph3DCanvas({
           ? new THREE.OctahedronGeometry(radius, 1)
           : new THREE.SphereGeometry(radius, 24, 24);
       const mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(getNodeColor(node)),
+        color: new THREE.Color(getNodeColor(node, isDark)),
         roughness: 0.35,
         metalness: 0.15,
         transparent: true,
@@ -407,12 +423,12 @@ function KnowledgeGraph3DCanvas({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [nodes, edges, onSelectNode, onHoverNode, onWebGLUnavailable]);
+  }, [nodes, edges, isDark, onSelectNode, onHoverNode, onWebGLUnavailable]);
 
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full overflow-hidden bg-[#090B10] select-none"
+      className="relative h-full w-full overflow-hidden bg-slate-100/80 dark:bg-[#090B10] select-none transition-colors"
     >
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         {nodes.map((node) => {
@@ -469,6 +485,8 @@ function KnowledgeGraph2DCanvas({
   onSelectNode: (id: string) => void;
   onHoverNode: (id: string | null) => void;
 }) {
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [positions, setPositions] = useState<
     Record<string, { x: number; y: number }>
@@ -536,7 +554,7 @@ function KnowledgeGraph2DCanvas({
   };
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#090B10] select-none">
+    <div className="relative h-full w-full overflow-hidden bg-slate-100/80 dark:bg-[#090B10] select-none transition-colors">
       <svg
         ref={svgRef}
         onWheel={handleWheel}
@@ -565,7 +583,7 @@ function KnowledgeGraph2DCanvas({
             x={pan.x % (28 * zoom)}
             y={pan.y % (28 * zoom)}
           >
-            <circle cx="1" cy="1" r="0.8" fill="#1F2636" />
+            <circle cx="1" cy="1" r="0.8" fill={isDark ? '#1F2636' : '#CBD5E1'} />
           </pattern>
           <marker
             id="arrow-prereq"
@@ -651,7 +669,7 @@ function KnowledgeGraph2DCanvas({
               node.prerequisites.includes(activeFocusId) ||
               node.dependents.includes(activeFocusId);
             const isMatched = !matchingIds || matchingIds.has(node.id);
-            const color = getNodeColor(node);
+            const color = getNodeColor(node, isDark);
 
             const boxW =
               node.kind === 'topic' ? 156 : node.kind === 'module' ? 168 : 138;
@@ -684,8 +702,22 @@ function KnowledgeGraph2DCanvas({
                   width={boxW}
                   height={boxH}
                   rx={8}
-                  fill={isSelected ? '#1C2232' : '#12151E'}
-                  stroke={isSelected ? '#4C8BF5' : '#262D3F'}
+                  fill={
+                    isDark
+                      ? isSelected
+                        ? '#1C2232'
+                        : '#12151E'
+                      : isSelected
+                      ? '#EFF6FF'
+                      : '#FFFFFF'
+                  }
+                  stroke={
+                    isSelected
+                      ? '#3B82F6'
+                      : isDark
+                      ? '#262D3F'
+                      : '#CBD5E1'
+                  }
                   strokeWidth={isSelected ? 1.8 : 1}
                 />
                 <circle cx={-boxW / 2 + 14} cy={0} r={4} fill={color} />
