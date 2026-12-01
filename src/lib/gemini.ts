@@ -1,19 +1,8 @@
-// src/lib/gemini.ts
-import { genkit } from "genkit";
-import { googleAI } from "@genkit-ai/googleai";
+'use server';
 
-export const ai = genkit({
-  plugins: [
-    googleAI({
-      apiKey: process.env.GEMINI_API_KEY!,
-    }),
-  ],
-});
+import { generateTextWithFallback } from '@/ai/provider-router';
 
-export async function askGemini(prompt: string) {
-  const response = await ai.generate({
-    model: "gemini-1.5-flash",
-    prompt,
-  });
-  return response.outputText;
+export async function askGemini(prompt: string): Promise<string> {
+  const { text } = await generateTextWithFallback({ prompt });
+  return text;
 }

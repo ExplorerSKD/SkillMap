@@ -1,15 +1,12 @@
 'use server';
-
 /**
- * @fileOverview A flow to provide brief explanations for a given topic node in a mind map.
- *
- * - provideBriefExplanation - A function that generates a brief explanation for a given topic node.
- * - ProvideBriefExplanationInput - The input type for the provideBriefExplanation function.
- * - ProvideBriefExplanationOutput - The return type for the provideBriefExplanation function.
+ * @fileOverview Provides brief explanations for a given topic node in a knowledge graph.
+ * Automatically falls back Gemini -> NVIDIA Nemotron -> Groq.
  */
 
-import {ai} from '@/ai/genkit';
-import {z} from 'genkit';
+import { ai } from '@/ai/genkit';
+import { z } from 'genkit';
+import { generateStructuredWithFallback } from '@/ai/provider-router';
 
 const ProvideBriefExplanationInputSchema = z.object({
   topic: z.string().describe('The topic or node for which an explanation is needed.'),
@@ -31,25 +28,21 @@ export async function provideBriefExplanation(
   return provideBriefExplanationFlow(input);
 }
 
-const prompt = ai.definePrompt({
-  name: 'provideBriefExplanationPrompt',
-  input: {schema: ProvideBriefExplanationInputSchema},
-  output: {schema: ProvideBriefExplanationOutputSchema},
-  prompt: `You are an expert in providing concise explanations for complex topics.
-
-  Provide a brief explanation (around 50 words) for the following topic:
-
-  {{topic}}`,
-});
-
 const provideBriefExplanationFlow = ai.defineFlow(
   {
     name: 'provideBriefExplanationFlow',
     inputSchema: ProvideBriefExplanationInputSchema,
     outputSchema: ProvideBriefExplanationOutputSchema,
   },
-  async input => {
-    const {output} = await prompt(input);
-    return output!;
+  async (input) => {
+    const { data } = await generateStructuredWithFallback({
+      prompt: `You are an expert educator providing concise explanations for complex concepts.
+
+Provide a clear, practical explanation (around 50 words) for:
+${input.topic}`,
+      schema: ProvideBriefExplanationOutputSchema,
+      schemaExample: `{"explanation": "A concise 45-60 word explanation of the concept."}`,
+    });
+    return data;
   }
 );
